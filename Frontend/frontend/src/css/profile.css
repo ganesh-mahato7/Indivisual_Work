@@ -1,0 +1,93 @@
+.profile-page {
+  min-height: 100vh;
+  background: var(--bg-primary);
+  padding: 24px 16px;
+}
+.profile-container {
+  max-width: 480px;
+  margin: 0 auto;
+}
+.profile-back {
+  margin-bottom: 20px;
+}
+.profile-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  padding: 32px;
+  box-shadow: var(--shadow-md);
+}
+.profile-avatar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+.profile-avatar-ring {
+  position: relative;
+  width: 90px; height: 90px;
+}
+.profile-avatar-img {
+  width: 90px; height: 90px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid var(--border-strong);
+}
+.profile-avatar-placeholder {
+  width: 90px; height: 90px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: 700;
+  font-size: 30px;
+  border: 3px solid var(--border-strong);
+  box-shadow: 0 0 0 4px var(--accent-glow);
+}
+.profile-avatar-edit {
+  position: absolute;
+  bottom: 2px; right: 2px;
+  background: var(--accent);
+  border-radius: 50%;
+  width: 26px; height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 2px solid var(--bg-primary);
+  transition: var(--transition);
+}
+.profile-avatar-edit:hover { background: var(--accent-hover); }
+
+.profile-name   { font-weight: 700; font-size: 20px; letter-spacing: -0.3px; }
+.profile-online { font-size: 12px; margin-top: 2px; }
+
+.profile-field {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  transition: var(--transition);
+}
+.profile-field:hover { border-color: var(--border-strong); }
+.profile-field-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.profile-field-value {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.profile-field-empty {
+  font-size: 14px;
+  color: var(--text-muted);
+  font-style: italic;
+}
