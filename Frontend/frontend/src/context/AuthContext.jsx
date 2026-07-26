@@ -1,31 +1,58 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useState, useEffect } from 'react'
 import api from '../services/api'
 
-const AuthContext = createContext(null)
+export const AuthContext = createContext(null)
 
 const parseJwt = (token) => {
   try { return JSON.parse(atob(token.split('.')[1])) }
   catch { return null }
 }
 
+let refreshInProgress = false
+
 export const AuthProvider = ({ children }) => {
   const [user,    setUser]    = useState(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    ;(async () => {
-      try {
-        const { data } = await api.post('/auth/refresh')
-        window.__accessToken = data.accessToken
-        const decoded = parseJwt(data.accessToken)
-        const me = await api.get(`/users/${decoded.id}`)
-        setUser(me.data)
-      } catch {
+    if (refreshInProgress) return
+    refreshInProgress = true
+
+    let cancelled = false
+    const timeout = setTimeout(() => {
+      if (!cancelled) {
+        window.__accessToken = null
         setUser(null)
-      } finally {
         setLoading(false)
       }
-    })()
+    }, 5000)
+
+    const restore = async () => {
+      try {
+        const { data: refreshData } = await api.post('/auth/refresh')
+        if (cancelled) return
+        window.__accessToken = refreshData.accessToken
+        const decoded = parseJwt(refreshData.accessToken)
+        if (!decoded?.id) throw new Error('Invalid token')
+        const { data: userData } = await api.get(`/users/${decoded.id}`)
+        if (cancelled) return
+        setUser(userData)
+      } catch {
+        if (!cancelled) {
+          window.__accessToken = null
+          setUser(null)
+        }
+      } finally {
+        if (!cancelled) {
+          clearTimeout(timeout)
+          setLoading(false)
+          refreshInProgress = false
+        }
+      }
+    }
+
+    restore()
+    return () => { cancelled = true; clearTimeout(timeout) }
   }, [])
 
   const login = async (email, password) => {
@@ -37,9 +64,7 @@ export const AuthProvider = ({ children }) => {
 
   const register = async (username, email, password) => {
     const { data } = await api.post('/auth/register', { username, email, password })
-    window.__accessToken = data.accessToken
-    setUser(data.user)
-    return data.user
+    return data
   }
 
   const logout = async () => {
@@ -54,5 +79,3 @@ export const AuthProvider = ({ children }) => {
     </AuthContext.Provider>
   )
 }
-
-export const useAuth = () => useContext(AuthContext)

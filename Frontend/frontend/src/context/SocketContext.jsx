@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
-import { useAuth } from './AuthContext'
+import { useAuth } from '../hooks/useAuth'
 
-const SocketContext = createContext(null)
+export const SocketContext = createContext(null)
 
 export const SocketProvider = ({ children }) => {
   const { user }  = useAuth()
@@ -35,5 +35,3 @@ export const SocketProvider = ({ children }) => {
     </SocketContext.Provider>
   )
 }
-
-export const useSocket = () => useContext(SocketContext)

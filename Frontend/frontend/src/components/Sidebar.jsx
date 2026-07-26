@@ -3,6 +3,7 @@ import { BsMoonFill, BsSunFill, BsChatDotsFill } from 'react-icons/bs'
 import { FiLogOut, FiUser, FiUsers, FiSearch, FiUserPlus } from 'react-icons/fi'
 import { RiShieldUserLine } from 'react-icons/ri'
 import { formatDate } from '../utils/formatDate'
+import { useSignedUrl } from '../utils/mediaUtils'
 
 export default function Sidebar({
   user, conversations, activeConv, onSelectConv,
@@ -151,11 +152,21 @@ export default function Sidebar({
   )
 }
 
+
+
 export function AvatarWithDot({ name, src, online, size = 'md' }) {
+  /**
+   * useSignedUrl handles both:
+   * - Full HTTP URLs (returned as-is)
+   * - Cloudinary public_ids (fetches signed URL)
+   */
+  const signedSrc = useSignedUrl(src)
+
   return (
     <div style={{ position: 'relative', flexShrink: 0 }}>
-      {src
-        ? <img src={src} className={`avatar avatar-${size}`} alt="" />
+      {signedSrc
+        ? <img src={signedSrc} className={`avatar avatar-${size}`} alt=""
+            onError={e => { e.target.style.display = 'none' }} />
         : <div className={`avatar avatar-${size}`} style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             background: 'var(--accent)', color: 'white', fontWeight: 600,

@@ -8,7 +8,5 @@ const saved = localStorage.getItem('kk-theme') || 'light'
 document.documentElement.setAttribute('data-theme', saved)
 
 createRoot(document.getElementById('root')).render(
-  <StrictMode>
     <App />
-  </StrictMode>
 )

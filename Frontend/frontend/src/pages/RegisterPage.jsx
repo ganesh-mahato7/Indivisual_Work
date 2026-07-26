@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { BsChatDotsFill } from 'react-icons/bs'
 import { FiUser, FiMail, FiLock, FiEye, FiEyeOff } from 'react-icons/fi'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import toast from 'react-hot-toast'
 
 export default function RegisterPage() {
@@ -14,6 +14,8 @@ export default function RegisterPage() {
   const [loading,  setLoading]  = useState(false)
   const [showPass, setShowPass] = useState(false)
   const [showConf, setShowConf] = useState(false)
+  const [done,     setDone]     = useState(false)
+  const [regEmail, setRegEmail] = useState('')
 
   const validate = () => {
     const e = {}
@@ -37,8 +39,9 @@ export default function RegisterPage() {
     setLoading(true)
     try {
       await register(form.username.trim(), form.email.trim(), form.password)
-      toast.success('Account created!')
-      navigate('/')
+      // Show success screen instead of redirecting to chat
+      setRegEmail(form.email.trim())
+      setDone(true)
     } catch (err) {
       const msg = err.response?.data?.message || 'Registration failed'
       toast.error(msg)
@@ -51,6 +54,41 @@ export default function RegisterPage() {
     }
   }
 
+  // ── Success screen after registration ──────────────
+  if (done) return (
+    <div className="auth-page">
+      <div className="auth-card" style={{ textAlign: 'center' }}>
+        <div className="auth-logo" style={{ justifyContent: 'center' }}>
+          <div className="auth-logo-icon"><BsChatDotsFill size={22} /></div>
+          <span className="auth-logo-text">Kura Kani</span>
+        </div>
+        <div style={{ fontSize: '52px', margin: '8px 0 16px' }}>📧</div>
+        <h1 className="auth-title">Check your email</h1>
+        <p className="auth-subtitle" style={{ marginBottom: '8px' }}>
+          We sent a verification link to:
+        </p>
+        <p style={{
+          fontWeight: 600, fontSize: '14px',
+          color: 'var(--accent)', marginBottom: '16px',
+        }}>
+          {regEmail}
+        </p>
+        <p className="auth-subtitle" style={{ marginBottom: '24px' }}>
+          Click the link in the email to verify your account,
+          then sign in below. Check your spam folder too.
+        </p>
+        <button
+          className="btn btn-primary"
+          style={{ width: '100%', justifyContent: 'center', padding: '11px' }}
+          onClick={() => navigate('/login')}
+        >
+          Go to sign in
+        </button>
+      </div>
+    </div>
+  )
+
+  // ── Registration form ──────────────────────────────
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -58,9 +96,12 @@ export default function RegisterPage() {
           <div className="auth-logo-icon"><BsChatDotsFill size={22} /></div>
           <span className="auth-logo-text">Kura Kani</span>
         </div>
+
         <h1 className="auth-title">Create account</h1>
         <p className="auth-subtitle">Start chatting in seconds</p>
+
         <form className="auth-form" onSubmit={handleSubmit}>
+
           <div className="auth-field">
             <label className="auth-label">Username</label>
             <div className="auth-input-wrap">
@@ -72,6 +113,7 @@ export default function RegisterPage() {
             </div>
             {errors.username && <span className="auth-error">{errors.username}</span>}
           </div>
+
           <div className="auth-field">
             <label className="auth-label">Email</label>
             <div className="auth-input-wrap">
@@ -83,6 +125,7 @@ export default function RegisterPage() {
             </div>
             {errors.email && <span className="auth-error">{errors.email}</span>}
           </div>
+
           <div className="auth-field">
             <label className="auth-label">Password</label>
             <div className="auth-input-wrap">
@@ -101,6 +144,7 @@ export default function RegisterPage() {
             </div>
             {errors.password && <span className="auth-error">{errors.password}</span>}
           </div>
+
           <div className="auth-field">
             <label className="auth-label">Confirm password</label>
             <div className="auth-input-wrap">
@@ -119,6 +163,7 @@ export default function RegisterPage() {
             </div>
             {errors.confirm && <span className="auth-error">{errors.confirm}</span>}
           </div>
+
           <button type="submit" className="btn btn-primary"
             style={{ marginTop: '4px', width: '100%', padding: '11px' }}
             disabled={loading}>
@@ -128,6 +173,7 @@ export default function RegisterPage() {
             }
           </button>
         </form>
+
         <p className="auth-footer">
           Already have an account? <Link to="/login">Sign in</Link>
         </p>

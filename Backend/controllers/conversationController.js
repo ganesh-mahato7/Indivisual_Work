@@ -1,5 +1,9 @@
 const { query, getClient } = require('../database/db')
 
+/**
+ * GET ALL CONVERSATIONS
+ * Returns conversations with last message preview and unread count.
+ */
 exports.getConversations = async (req, res) => {
   try {
     const { rows } = await query(
@@ -39,7 +43,17 @@ exports.getConversations = async (req, res) => {
   }
 }
 
+/**
+ * CREATE 1-ON-1 CONVERSATION
+ */
 exports.createConversation = async (req, res) => {
+  if (!req.user.is_verified) {
+    return res.status(403).json({
+      message: 'Please verify your email before starting conversations.',
+      code:    'EMAIL_NOT_VERIFIED',
+    })
+  }
+
   const { targetUserId } = req.body
   const client = await getClient()
   try {
@@ -82,7 +96,19 @@ exports.createConversation = async (req, res) => {
   }
 }
 
+/**
+ * CREATE GROUP CONVERSATION
+ * FIX: After creating the group, emit 'groupCreated' to all online members
+ * so their sockets join the room and their sidebar refreshes immediately.
+ */
 exports.createGroup = async (req, res) => {
+  if (!req.user.is_verified) {
+    return res.status(403).json({
+      message: 'Please verify your email before creating groups.',
+      code:    'EMAIL_NOT_VERIFIED',
+    })
+  }
+
   const { name, memberIds } = req.body
   if (!name?.trim()) return res.status(400).json({ message: 'Group name is required' })
 
@@ -113,6 +139,33 @@ exports.createGroup = async (req, res) => {
     }
 
     await client.query('COMMIT')
+
+    /**
+     * FIX: Notify all members (except the creator) that a new group was created.
+     * This triggers their socket to:
+     *   1. Join the new room so they receive messages
+     *   2. Reload their conversations list so the group appears in their sidebar
+     *
+     * We access the io instance attached to the app by the server setup.
+     * The creator is handled in ChatPage.jsx via the onCreate callback.
+     */
+    const io       = req.app.get('io')
+    const onlineUsers = req.app.get('onlineUsers')
+
+    if (io && onlineUsers) {
+      const otherMembers = members.filter(uid => uid !== req.user.id)
+      otherMembers.forEach(memberId => {
+        const sids = onlineUsers.get(memberId)
+        if (sids) {
+          sids.forEach(sid => {
+            io.to(sid).emit('groupCreated', {
+              conversationId: conv.id,
+            })
+          })
+        }
+      })
+    }
+
     res.status(201).json(conv)
   } catch (err) {
     await client.query('ROLLBACK')
@@ -123,6 +176,9 @@ exports.createGroup = async (req, res) => {
   }
 }
 
+/**
+ * GET GROUP MEMBERS
+ */
 exports.getGroupMembers = async (req, res) => {
   const { id } = req.params
   try {
@@ -140,14 +196,18 @@ exports.getGroupMembers = async (req, res) => {
   }
 }
 
+/**
+ * UPDATE GROUP — admin only
+ */
 exports.updateGroup = async (req, res) => {
-  const { id }   = req.params
-  const { name } = req.body
+  const { id }    = req.params
+  const { name }  = req.body
   const avatarUrl = req.file?.path
 
   try {
     const { rows: m } = await query(
-      `SELECT role FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`,
+      `SELECT role FROM conversation_members
+       WHERE conversation_id = $1 AND user_id = $2`,
       [id, req.user.id]
     )
     if (!m[0] || m[0].role !== 'admin') {
@@ -157,10 +217,8 @@ exports.updateGroup = async (req, res) => {
     const fields = []
     const values = []
     let idx = 1
-
     if (name?.trim())  { fields.push(`name = $${idx++}`);       values.push(name.trim()) }
     if (avatarUrl)     { fields.push(`avatar_url = $${idx++}`); values.push(avatarUrl) }
-
     if (!fields.length) return res.status(400).json({ message: 'Nothing to update' })
 
     values.push(id)
@@ -174,12 +232,15 @@ exports.updateGroup = async (req, res) => {
   }
 }
 
+/**
+ * ADD GROUP MEMBER — admin only
+ */
 exports.addGroupMember = async (req, res) => {
   const { id }     = req.params
   const { userId } = req.body
   try {
     const { rows: m } = await query(
-      `SELECT role FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`,
+      `SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2`,
       [id, req.user.id]
     )
     if (!m[0] || m[0].role !== 'admin') {
@@ -196,11 +257,14 @@ exports.addGroupMember = async (req, res) => {
   }
 }
 
+/**
+ * REMOVE GROUP MEMBER — admin only
+ */
 exports.removeGroupMember = async (req, res) => {
   const { id, uid } = req.params
   try {
     const { rows: m } = await query(
-      `SELECT role FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`,
+      `SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2`,
       [id, req.user.id]
     )
     if (!m[0] || m[0].role !== 'admin') {
@@ -210,7 +274,7 @@ exports.removeGroupMember = async (req, res) => {
       return res.status(400).json({ message: 'Use leave group instead' })
     }
     await query(
-      `DELETE FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`,
+      `DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2`,
       [id, uid]
     )
     res.json({ message: 'Member removed' })
@@ -219,11 +283,14 @@ exports.removeGroupMember = async (req, res) => {
   }
 }
 
+/**
+ * LEAVE GROUP
+ */
 exports.leaveGroup = async (req, res) => {
   const { id } = req.params
   try {
     await query(
-      `DELETE FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`,
+      `DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2`,
       [id, req.user.id]
     )
     res.json({ message: 'Left group' })

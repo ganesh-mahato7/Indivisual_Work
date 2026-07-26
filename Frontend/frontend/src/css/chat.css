@@ -53,7 +53,7 @@
   padding: 20px 18px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   position: relative;
   z-index: 1;
 }
@@ -95,8 +95,20 @@
 }
 
 /* ── Message rows ── */
-.msg-row     { display: flex; align-items: flex-end; gap: 8px; }
+.msg-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  /* Vertical spacing between consecutive messages */
+  margin-bottom: 2px;
+}
 .msg-row.out { flex-direction: row-reverse; }
+
+/* Add extra gap when switching between sender and receiver */
+.msg-row.out  + .msg-row.in,
+.msg-row.in   + .msg-row.out {
+  margin-top: 10px;
+}
 
 /* ── Bubbles ── */
 .msg-bubble {
@@ -104,9 +116,11 @@
   padding: 10px 14px;
   border-radius: var(--radius-lg);
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 1.6;
   word-break: break-word;
   position: relative;
+  /* Smooth shadow on all bubbles */
+  transition: box-shadow 0.15s;
 }
 .msg-bubble.in {
   background: var(--bg-msg-in);
@@ -128,28 +142,129 @@
   font-style: italic;
 }
 
+/* ── Sender name (group chats) ── */
 .msg-sender {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--accent);
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
+
+/* ── Meta row (time + ticks) ── */
 .msg-meta {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-top: 5px;
+  /* Increased top margin so meta never crowds the content */
+  margin-top: 8px;
   justify-content: flex-end;
 }
 .msg-time  { font-size: 10.5px; opacity: 0.6; }
 .msg-ticks { display: flex; align-items: center; opacity: 0.85; }
 
-.msg-image {
+/* ── Document bubble ── */
+.msg-doc {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+  min-width: 200px;
   max-width: 100%;
-  border-radius: var(--radius-md);
+  text-decoration: none;
+  color: inherit;
   cursor: pointer;
-  display: block;
-  margin-bottom: 2px;
+  border-radius: var(--radius-md);
+  transition: background 0.15s;
+}
+.msg-doc:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Icon box inside document bubble */
+.msg-doc-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 24px;
+  /* Slight background so icon pops */
+  background: rgba(255, 255, 255, 0.1);
+}
+.msg-bubble.in .msg-doc-icon {
+  background: var(--bg-elevated);
+}
+
+/* Text block inside document bubble */
+.msg-doc-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.msg-doc-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Spacing from bubble edges */
+  line-height: 1.4;
+}
+.msg-bubble.out .msg-doc-name { color: white; }
+.msg-bubble.in  .msg-doc-name { color: var(--text-primary); }
+
+.msg-doc-label {
+  font-size: 11px;
+  line-height: 1.3;
+}
+.msg-bubble.out .msg-doc-label { color: rgba(255, 255, 255, 0.6); }
+.msg-bubble.in  .msg-doc-label { color: var(--text-muted); }
+
+/* Arrow at the end of document bubble */
+.msg-doc-arrow {
+  flex-shrink: 0;
+  font-size: 16px;
+  opacity: 0.7;
+}
+
+/* ── Separator line between doc info and meta ── */
+.msg-doc-divider {
+  height: 1px;
+  margin: 8px 0 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.msg-bubble.in .msg-doc-divider {
+  background: var(--border);
+}
+
+/* ── Message images — fixed size like WhatsApp ── */
+.msg-image {
+  display:       block;
+  width:         200px;
+  height:        200px;
+  object-fit:    cover;
+  border-radius: 10px;
+  cursor:        pointer;
+  transition:    opacity 0.15s;
+}
+.msg-image:hover { opacity: 0.85; }
+
+/* ── Remove extra padding from image bubbles ── */
+.msg-bubble.img-bubble {
+  padding:    4px !important;
+  background: transparent !important;
+  border:     none !important;
+  box-shadow: none !important;
+}
+
+/* ── Fade in animation for image viewer ── */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 /* ── Date divider ── */
@@ -314,4 +429,23 @@
   .sidebar.hidden     { display: none; }
   .chat-window.hidden { display: none; }
   .msg-bubble { max-width: 78%; }
+  .msg-doc { min-width: 160px; }
+}
+
+/* ── Image loading skeleton pulse ── */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.4; }
+}
+
+/* ── File preview overlay slide-in animation ── */
+@keyframes slideInRight {
+  from {
+    opacity:   0;
+    transform: translateX(30px);
+  }
+  to {
+    opacity:   1;
+    transform: translateX(0);
+  }
 }

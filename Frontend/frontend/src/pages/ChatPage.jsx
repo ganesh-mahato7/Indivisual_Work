@@ -1,22 +1,34 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { useAuth }     from '../context/AuthContext'
-import { useSocket }   from '../context/SocketContext'
-import api             from '../services/api'
-import toast           from 'react-hot-toast'
-import Sidebar         from '../components/Sidebar'
-import ChatWindow      from '../components/ChatWindow'
-import ContextMenu     from '../components/ContextMenu'
+import { useAuth }   from '../hooks/useAuth'
+import { useSocket } from '../hooks/useSocket'
+import api              from '../services/api'
+import toast            from 'react-hot-toast'
+import Sidebar          from '../components/Sidebar'
+import ChatWindow       from '../components/ChatWindow'
+import ContextMenu      from '../components/ContextMenu'
 import CreateGroupModal from '../components/CreateGroupModal'
 import GroupInfoPanel   from '../components/GroupInfoPanel'
 import FriendsPanel     from '../components/FriendsPanel'
+import SearchPanel      from '../components/SearchPanel'
 
 export default function ChatPage() {
   const { user, logout } = useAuth()
   const { socket }       = useSocket()
   const navigate         = useNavigate()
   const location         = useLocation()
-  const isMobile         = window.innerWidth <= 768
+
+  /**
+   * FIX: isMobile as state so it updates on window resize.
+   * Previously computed once at render — never updated when resizing,
+   * causing showSidebar to get stuck and conversations not opening.
+   */
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768)
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth <= 768)
+    window.addEventListener('resize', handler)
+    return () => window.removeEventListener('resize', handler)
+  }, [])
 
   const [conversations,   setConversations]   = useState([])
   const [activeConv,      setActiveConv]      = useState(null)
@@ -34,12 +46,30 @@ export default function ChatPage() {
   const [showCreateGroup, setShowCreateGroup] = useState(false)
   const [showGroupInfo,   setShowGroupInfo]   = useState(false)
   const [showFriends,     setShowFriends]     = useState(false)
+  const [showSearch,      setShowSearch]      = useState(false)
   const [theme,           setTheme]           = useState(
     localStorage.getItem('kk-theme') || 'dark'
   )
   const typingTimer = useRef(null)
 
-  // ── Theme ──────────────────────────────────────────────
+  /**
+   * FIX: Keep a ref to activeConv that's always current.
+   * Socket event handlers close over the value of activeConv at the time
+   * the useEffect ran — if activeConv changes later, the handlers still
+   * see the old value (stale closure). Using a ref fixes this because
+   * refs are mutable and always point to the latest value.
+   *
+   * This fixes:
+   * - Typing indicator not showing (userTyping checked stale activeConv)
+   * - newMessage not appending to current chat
+   * - Online status not updating correctly
+   */
+  const activeConvRef = useRef(activeConv)
+  useEffect(() => {
+    activeConvRef.current = activeConv
+  }, [activeConv])
+
+  // ── Theme toggle ───────────────────────────────────
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light'
     setTheme(next)
@@ -47,7 +77,7 @@ export default function ChatPage() {
     document.documentElement.setAttribute('data-theme', next)
   }
 
-  // ── Handle navigation state (from profile page) ────────
+  // ── Handle nav state from profile page ────────────
   useEffect(() => {
     if (location.state?.openConv) {
       setActiveConv(location.state.openConv)
@@ -56,7 +86,7 @@ export default function ChatPage() {
     }
   }, [location.state])
 
-  // ── Load conversations ─────────────────────────────────
+  // ── Load conversations ─────────────────────────────
   const loadConversations = useCallback(async () => {
     try {
       const { data } = await api.get('/conversations')
@@ -68,7 +98,7 @@ export default function ChatPage() {
 
   useEffect(() => { loadConversations() }, [loadConversations])
 
-  // ── Load messages ──────────────────────────────────────
+  // ── Load messages ──────────────────────────────────
   useEffect(() => {
     if (!activeConv) return
     setMessages([])
@@ -79,7 +109,7 @@ export default function ChatPage() {
       .finally(() => setLoadingMsgs(false))
   }, [activeConv])
 
-  // ── Mark seen ──────────────────────────────────────────
+  // ── Mark seen ──────────────────────────────────────
   useEffect(() => {
     if (!socket || !activeConv || !messages.length) return
     const unread = messages
@@ -92,13 +122,21 @@ export default function ChatPage() {
       socket.emit('markSeen', { conversationId: activeConv.id, messageIds: unread })
   }, [messages, activeConv, socket, user.id])
 
-  // ── Socket events ──────────────────────────────────────
+  // ── Socket events ──────────────────────────────────
   useEffect(() => {
     if (!socket) return
 
+    /**
+     * FIX: All handlers now use activeConvRef.current instead of activeConv.
+     * This ensures they always read the latest activeConv value, not the one
+     * that was captured when this effect first ran.
+     */
     socket.on('newMessage', msg => {
-      if (msg.conversation_id === activeConv?.id)
-        setMessages(p => [...p, msg])
+      if (msg.conversation_id === activeConvRef.current?.id) {
+        setMessages(p =>
+          p.some(m => m.id === msg.id) ? p : [...p, msg]
+        )
+      }
       setConversations(p => p.map(c =>
         c.id === msg.conversation_id
           ? { ...c, last_message: msg.content || '📎 Media', last_message_at: msg.created_at }
@@ -107,7 +145,8 @@ export default function ChatPage() {
     })
 
     socket.on('userTyping', ({ userId, username, conversationId }) => {
-      if (conversationId === activeConv?.id)
+      // FIX: use ref so we always compare against the current active conversation
+      if (conversationId === activeConvRef.current?.id)
         setTypingUsers(p => ({ ...p, [userId]: username }))
     })
 
@@ -118,7 +157,12 @@ export default function ChatPage() {
     socket.on('messageSeen', ({ messageIds, userId }) =>
       setMessages(p => p.map(m =>
         messageIds.includes(m.id)
-          ? { ...m, receipts: m.receipts?.map(r => r.user_id === userId ? { ...r, status: 'seen' } : r) }
+          ? {
+              ...m,
+              receipts: m.receipts?.map(r =>
+                r.user_id === userId ? { ...r, status: 'seen' } : r
+              ),
+            }
           : m
       ))
     )
@@ -129,25 +173,50 @@ export default function ChatPage() {
       ))
     )
 
-    socket.on('userOnline',  ({ userId }) =>
+    /**
+     * FIX: userOnline/userOffline now also update conversations list so the
+     * online dot in the sidebar reflects current status immediately.
+     */
+    socket.on('userOnline', ({ userId }) => {
       setOnlineUsers(p => new Set([...p, userId]))
-    )
-    socket.on('userOffline', ({ userId }) =>
+      setConversations(p => p.map(c =>
+        c.other_user_id === userId ? { ...c, other_online: true } : c
+      ))
+    })
+
+    socket.on('userOffline', ({ userId }) => {
       setOnlineUsers(p => { const n = new Set(p); n.delete(userId); return n })
-    )
+      setConversations(p => p.map(c =>
+        c.other_user_id === userId ? { ...c, other_online: false } : c
+      ))
+    })
 
     socket.on('notification', ({ senderName, preview, conversationId }) => {
-      if (conversationId !== activeConv?.id)
+      if (conversationId !== activeConvRef.current?.id)
         toast(`💬 ${senderName}: ${preview}`, { icon: null })
     })
 
-    return () => socket.removeAllListeners()
-  }, [socket, activeConv])
+    socket.on('error', ({ message, code }) => {
+      toast.error(message)
+      if (code === 'EMAIL_NOT_VERIFIED') {
+        // Could trigger a re-fetch of user to update is_verified state
+      }
+    })
 
-  // ── Send text message ──────────────────────────────────
+    return () => socket.removeAllListeners()
+  }, [socket]) // FIX: removed activeConv from deps — use ref instead
+
+  // ── Send text message ──────────────────────────────
   const sendMessage = () => {
     if (!text.trim() || !activeConv || !socket) return
-    socket.emit('sendMessage', { conversationId: activeConv.id, content: text.trim() })
+    if (!user.is_verified) {
+      toast.error('Please verify your email first')
+      return
+    }
+    socket.emit('sendMessage', {
+      conversationId: activeConv.id,
+      content: text.trim(),
+    })
     setText('')
     if (typingTimer.current) {
       clearTimeout(typingTimer.current)
@@ -155,9 +224,14 @@ export default function ChatPage() {
     }
   }
 
-  // ── Send media message ─────────────────────────────────
+  // ── Send media ─────────────────────────────────────
   const sendMedia = async (file) => {
     if (!activeConv) return
+    if (!user.is_verified) {
+      toast.error('Please verify your email first')
+      return
+    }
+    const toastId = toast.loading('Uploading...')
     try {
       const fd = new FormData()
       fd.append('media', file)
@@ -165,10 +239,12 @@ export default function ChatPage() {
       const { data } = await api.post('/messages/media', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
-      socket.emit('broadcastMedia', { conversationId: activeConv.id, message: data })
+      socket?.emit('broadcastMedia', { conversationId: activeConv.id, message: data })
       setMessages(p => [...p, data])
+      toast.success('File sent!', { id: toastId })
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Upload failed')
+      const msg = err.response?.data?.message || 'Upload failed'
+      toast.error(msg, { id: toastId })
     }
   }
 
@@ -189,8 +265,12 @@ export default function ChatPage() {
     }
   }
 
-  // ── Start conversation ─────────────────────────────────
+  // ── Start conversation ─────────────────────────────
   const startConversation = async (targetUserId) => {
+    if (!user.is_verified) {
+      toast.error('Please verify your email first')
+      return
+    }
     try {
       const { data } = await api.post('/conversations', { targetUserId })
       await loadConversations()
@@ -199,12 +279,13 @@ export default function ChatPage() {
       setUserSearchQ('')
       setUserResults([])
       if (isMobile) setShowSidebar(false)
-    } catch {
-      toast.error('Could not start conversation')
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Could not start conversation'
+      toast.error(msg)
     }
   }
 
-  // ── User search ────────────────────────────────────────
+  // ── User search ────────────────────────────────────
   useEffect(() => {
     if (!userSearchQ.trim()) return setUserResults([])
     const t = setTimeout(async () => {
@@ -216,14 +297,14 @@ export default function ChatPage() {
     return () => clearTimeout(t)
   }, [userSearchQ])
 
-  // ── Delete message ─────────────────────────────────────
+  // ── Delete message ─────────────────────────────────
   const deleteMessage = async (msgId, forEveryone) => {
     try {
       await api.delete(`/messages/${msgId}`, {
         data: { deleteFor: forEveryone ? 'everyone' : 'me' },
       })
       if (forEveryone)
-        socket.emit('deleteMessage', { messageId: msgId, conversationId: activeConv.id })
+        socket?.emit('deleteMessage', { messageId: msgId, conversationId: activeConv.id })
       else
         setMessages(p => p.filter(m => m.id !== msgId))
     } catch {
@@ -232,103 +313,199 @@ export default function ChatPage() {
     setContextMenu(null)
   }
 
+  // ── Jump to message (from search) ─────────────────
+  const jumpToMessage = (msgId) => {
+    const el = document.getElementById(`msg-${msgId}`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el.style.transition = 'background 0.4s'
+      el.style.background = 'var(--accent-light)'
+      setTimeout(() => { el.style.background = '' }, 1500)
+    }
+  }
+
+  // ── Resend verification email ──────────────────────
+  const resendVerification = async () => {
+    try {
+      await api.post('/auth/resend-verification', { email: user.email })
+      toast.success('Verification email sent! Check your inbox.')
+    } catch {
+      toast.error('Could not send email. Try again later.')
+    }
+  }
+
   return (
     <div className="chat-layout" onClick={() => contextMenu && setContextMenu(null)}>
 
-      {(!isMobile || showSidebar) && (
-        <Sidebar
-          user={user}
-          conversations={conversations}
-          activeConv={activeConv}
-          onSelectConv={conv => {
-            setActiveConv(conv)
-            if (isMobile) setShowSidebar(false)
-          }}
-          tab={tab} onTabChange={setTab}
-          searchQ={searchQ} onSearchQ={setSearchQ}
-          userSearchQ={userSearchQ} onUserSearchQ={setUserSearchQ}
-          userResults={userResults} onStartConv={startConversation}
-          onlineUsers={onlineUsers}
-          theme={theme} onToggleTheme={toggleTheme}
-          onLogout={async () => { await logout(); navigate('/login') }}
-          onCreateGroup={() => setShowCreateGroup(true)}
-          onShowFriends={() => setShowFriends(true)}
-        />
+      {/* ── Email verification banner ── */}
+      {user && !user.is_verified && (
+        <div style={{
+          position:       'fixed',
+          top:             0, left: 0, right: 0,
+          zIndex:          999,
+          background:      'linear-gradient(135deg, #f59e0b, #d97706)',
+          color:           '#fff',
+          padding:         '10px 20px',
+          display:         'flex',
+          alignItems:      'center',
+          justifyContent:  'center',
+          gap:             '12px',
+          fontSize:        '13px',
+          fontWeight:       500,
+          boxShadow:       '0 2px 8px rgba(0,0,0,0.3)',
+        }}>
+          <span>⚠️ Verify your email to start chatting</span>
+          <button onClick={resendVerification} style={{
+            background:   'rgba(255,255,255,0.25)',
+            border:       '1px solid rgba(255,255,255,0.5)',
+            borderRadius: '6px',
+            padding:      '4px 14px',
+            cursor:       'pointer',
+            fontSize:     '12px',
+            fontWeight:    600,
+            color:         '#fff',
+          }}>
+            Resend email
+          </button>
+        </div>
       )}
 
-      {(!isMobile || !showSidebar) && (
-        <ChatWindow
-          conv={activeConv}
-          messages={messages}
-          loadingMsgs={loadingMsgs}
-          user={user}
-          text={text}
-          onTextChange={handleTyping}
-          onKeyDown={handleKeyDown}
-          onSend={sendMessage}
-          onSendMedia={sendMedia}
-          typingUsers={typingUsers}
-          onlineUsers={onlineUsers}
-          onContextMenu={(e, msg) =>
-            setContextMenu({ x: e.clientX, y: e.clientY, message: msg })
-          }
-          isMobile={isMobile}
-          onBack={() => setShowSidebar(true)}
-          onShowGroupInfo={() => setShowGroupInfo(true)}
-        />
-      )}
+      {/* Push content down when banner is showing */}
+      <div style={{
+        display:    'flex',
+        flex:        1,
+        overflow:    'hidden',
+        marginTop:   user && !user.is_verified ? '41px' : '0',
+        transition:  'margin-top 0.2s',
+        height:      user && !user.is_verified ? 'calc(100vh - 41px)' : '100vh',
+      }}>
 
-      {contextMenu && (
-        <ContextMenu
-          x={contextMenu.x} y={contextMenu.y}
-          message={contextMenu.message}
-          userId={user.id}
-          onDeleteMe={() => deleteMessage(contextMenu.message.id, false)}
-          onDeleteAll={() => deleteMessage(contextMenu.message.id, true)}
-          onCopy={() => {
-            navigator.clipboard.writeText(contextMenu.message.content || '')
-            toast.success('Copied')
-            setContextMenu(null)
-          }}
-          onClose={() => setContextMenu(null)}
-        />
-      )}
+        {/* ── Sidebar ── */}
+        {(!isMobile || showSidebar) && (
+          <Sidebar
+            user={user}
+            conversations={conversations}
+            activeConv={activeConv}
+            onSelectConv={conv => {
+              setActiveConv(conv)
+              setShowSearch(false)
+              if (isMobile) setShowSidebar(false)
+            }}
+            tab={tab} onTabChange={setTab}
+            searchQ={searchQ} onSearchQ={setSearchQ}
+            userSearchQ={userSearchQ} onUserSearchQ={setUserSearchQ}
+            userResults={userResults} onStartConv={startConversation}
+            onlineUsers={onlineUsers}
+            theme={theme} onToggleTheme={toggleTheme}
+            onLogout={async () => { await logout(); navigate('/login') }}
+            onCreateGroup={() => {
+              if (!user.is_verified) {
+                toast.error('Please verify your email first')
+                return
+              }
+              setShowCreateGroup(true)
+            }}
+            onShowFriends={() => setShowFriends(true)}
+          />
+        )}
 
-      {showCreateGroup && (
-        <CreateGroupModal
-          onClose={() => setShowCreateGroup(false)}
-          onCreate={conv => {
-            loadConversations()
-            setActiveConv(conv)
-            socket?.emit('joinRoom', { conversationId: conv.id })
-            if (isMobile) setShowSidebar(false)
-          }}
-        />
-      )}
+        {/* ── Chat window ── */}
+        {(!isMobile || !showSidebar) && (
+          <ChatWindow
+            conv={activeConv}
+            messages={messages}
+            loadingMsgs={loadingMsgs}
+            user={user}
+            text={text}
+            onTextChange={handleTyping}
+            onKeyDown={handleKeyDown}
+            onSend={sendMessage}
+            onSendMedia={sendMedia}
+            typingUsers={typingUsers}
+            onlineUsers={onlineUsers}
+            onContextMenu={(e, msg) =>
+              setContextMenu({ x: e.clientX, y: e.clientY, message: msg })
+            }
+            isMobile={isMobile}
+            onBack={() => setShowSidebar(true)}
+            onShowGroupInfo={() => setShowGroupInfo(true)}
+            onShowSearch={() => setShowSearch(true)}
+            isVerified={user?.is_verified}
+          />
+        )}
 
-      {showGroupInfo && activeConv?.is_group && (
-        <GroupInfoPanel
-          conv={activeConv}
-          currentUser={user}
-          onClose={() => setShowGroupInfo(false)}
-          onUpdated={updated => {
-            setActiveConv(prev => ({ ...prev, ...updated }))
-            loadConversations()
-          }}
-          onLeft={() => {
-            setShowGroupInfo(false)
-            setActiveConv(null)
-            loadConversations()
-          }}
-        />
-      )}
+        {/* ── Context menu ── */}
+        {contextMenu && (
+          <ContextMenu
+            x={contextMenu.x} y={contextMenu.y}
+            message={contextMenu.message}
+            userId={user.id}
+            onDeleteMe={() => deleteMessage(contextMenu.message.id, false)}
+            onDeleteAll={() => deleteMessage(contextMenu.message.id, true)}
+            onCopy={() => {
+              navigator.clipboard.writeText(contextMenu.message.content || '')
+              toast.success('Copied')
+              setContextMenu(null)
+            }}
+            onClose={() => setContextMenu(null)}
+          />
+        )}
 
-      {showFriends && (
-        <FriendsPanel
-          onClose={() => setShowFriends(false)}
-          onStartChat={startConversation}
-        />
-      )}
+        {/* ── Create group modal ── */}
+        {showCreateGroup && (
+          <CreateGroupModal
+            onClose={() => setShowCreateGroup(false)}
+            onCreate={conv => {
+              loadConversations()
+              setActiveConv(conv)
+              socket?.emit('joinRoom', { conversationId: conv.id })
+              if (isMobile) setShowSidebar(false)
+            }}
+          />
+        )}
+
+        {/* ── Group info panel ── */}
+        {showGroupInfo && activeConv?.is_group && (
+          <GroupInfoPanel
+            conv={activeConv}
+            currentUser={user}
+            onClose={() => setShowGroupInfo(false)}
+            onUpdated={updated => {
+              setActiveConv(prev => ({ ...prev, ...updated }))
+              loadConversations()
+            }}
+            onLeft={() => {
+              setShowGroupInfo(false)
+              setActiveConv(null)
+              loadConversations()
+            }}
+          />
+        )}
+
+        {/* ── Friends panel ── */}
+        {showFriends && (
+          <FriendsPanel
+            onClose={() => setShowFriends(false)}
+            onStartChat={(userId) => {
+              if (!user.is_verified) {
+                toast.error('Please verify your email first')
+                return
+              }
+              startConversation(userId)
+              setShowFriends(false)
+            }}
+          />
+        )}
+
+        {/* ── Search panel ── */}
+        {showSearch && activeConv && (
+          <SearchPanel
+            conv={activeConv}
+            onClose={() => setShowSearch(false)}
+            onJumpTo={jumpToMessage}
+          />
+        )}
+      </div>
     </div>
   )
 }
